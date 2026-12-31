@@ -111,6 +111,16 @@ inline std::uint32_t blockFramesFor(std::uint32_t channels) noexcept {
     return frames ? frames : 1u;
 }
 
+// The same for decoding WavPack. Its worker threads only pay off when a call
+// asks for enough frames per channel, so wide files get larger blocks, up to
+// about a million samples.
+inline std::uint32_t wvDecodeBlockFramesFor(std::uint32_t channels) noexcept {
+    const std::uint32_t small = blockFramesFor(channels);
+    std::uint32_t frames = (std::uint32_t(1) << 20) / (channels ? channels : 1u);
+    if (frames > 4096u) frames = 4096u;
+    return frames > small ? frames : small;
+}
+
 // ---- sample conversion ----
 
 template <typename T>
