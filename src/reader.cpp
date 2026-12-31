@@ -167,7 +167,7 @@ Status Reader::Impl::begin(const ReaderConfig& config) {
     const std::uint32_t channels = info.fileChannels();
     passThrough = file.adaptor.empty() || file.adaptor.isIdentity(0.0f);
     bytesPerFrame = channels * detail::bytesPerSample(info.sampleFormat);
-    blockFrames = detail::blockFramesFor(channels);
+    blockFrames = isWavPack ? detail::wvDecodeBlockFramesFor(channels) : detail::blockFramesFor(channels);
     scratchF.resize(static_cast<std::size_t>(blockFrames) * channels);
     scratchD.resize(static_cast<std::size_t>(blockFrames) * channels);
 #ifdef AMBIXFILE_ENABLE_WAVPACK

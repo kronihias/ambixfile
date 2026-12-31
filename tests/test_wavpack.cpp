@@ -158,6 +158,83 @@ void testHybridAndFiles(const std::string& dir) {
     CHECK(writer.open(stream, config) == Status::InvalidArgument);
 }
 
+// Written to a stream that cannot seek, so the total length is not filled in
+// (libambix never fills it in). The large metadata gets a block of its own
+// ahead of the audio.
+class ForwardOnlyStream : public Stream {
+public:
+    std::size_t read(void*, std::size_t) override { return 0; }
+    std::size_t write(const void* src, std::size_t bytes) override { return memory.write(src, bytes); }
+    bool seek(std::int64_t) override { return false; }
+    std::int64_t tell() override { return memory.tell(); }
+    std::int64_t size() override { return -1; }
+    MemoryStream memory;
+};
+
+void testUnknownLength() {
+    const std::uint32_t frames = 30000, channels = 4;
+    const std::vector<float> signal = makeSignal(channels, frames);
+    for (std::size_t metadata : {std::size_t(10), std::size_t(40000)})
+        for (int threads : {0, 3}) {
+            ForwardOnlyStream out;
+            WriterConfig config;
+            config.ambiChannels = channels;
+            config.container = Container::WavPack;
+            Marker m;
+            m.position = 7.0;
+            m.name = std::string(metadata, 'x');
+            config.markers.push_back(m);
+            Writer writer;
+            CHECK(writer.open(out, config) == Status::Ok);
+            CHECK(writer.write(signal.data(), frames) == frames);
+            CHECK(writer.close() == Status::Ok);
+
+            MemoryStream in(out.memory.bytes());
+            Reader reader;
+            ReaderConfig readerConfig;
+            readerConfig.wavpackThreads = threads;
+            CHECK(reader.open(in, readerConfig) == Status::Ok);
+            CHECK(reader.info().frames == frames);
+            CHECK(reader.markers().size() == 1 && reader.markers()[0].name == m.name);
+            std::vector<float> back(signal.size());
+            CHECK(reader.read(back.data(), frames) == frames);
+            CHECK(maxDiff(signal, back) == 0.0f);
+            for (std::uint32_t frame : {25000u, 3u, 0u}) {
+                float one[channels] = {};
+                CHECK(reader.seek(frame) && reader.read(one, 1) == 1);
+                CHECK(one[1] == signal[static_cast<std::size_t>(frame) * channels + 1]);
+            }
+        }
+}
+
+// Many channels, read in one call and in small ones.
+void testManyChannels() {
+    const std::uint32_t frames = 9000, channels = 64;
+    const std::vector<float> signal = makeSignal(channels, frames);
+    MemoryStream stream;
+    WriterConfig config;
+    config.ambiChannels = channels;
+    config.container = Container::WavPack;
+    Writer writer;
+    CHECK(writer.open(stream, config) == Status::Ok);
+    CHECK(writer.write(signal.data(), frames) == frames);
+    CHECK(writer.close() == Status::Ok);
+    for (std::uint32_t step : {frames, 1000u, 77u}) {
+        Reader reader;
+        ReaderConfig readerConfig;
+        readerConfig.wavpackThreads = 3;
+        CHECK(reader.open(stream, readerConfig) == Status::Ok);
+        std::vector<float> back(signal.size());
+        std::int64_t done = 0, got = 0;
+        while (done < frames &&
+               (got = reader.read(&back[static_cast<std::size_t>(done) * channels],
+                                  frames - done < step ? frames - done : step)) > 0)
+            done += got;
+        CHECK(done == frames);
+        CHECK(maxDiff(signal, back) == 0.0f);
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -166,6 +243,8 @@ int main(int argc, char** argv) {
         std::printf("(built without WavPack)\n");
     } else {
         testLossless();
+        testUnknownLength();
+        testManyChannels();
         testHybridAndFiles(argc > 1 ? argv[1] : ".");
     }
     return finish("test_wavpack");

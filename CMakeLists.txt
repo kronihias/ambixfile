@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.15)
-project(ambixfile VERSION 0.3.0 LANGUAGES CXX)
+project(ambixfile VERSION 0.3.1 LANGUAGES CXX)
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   set(_ambixfile_top_level ON)
